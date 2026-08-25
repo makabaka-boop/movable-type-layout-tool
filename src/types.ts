@@ -25,11 +25,29 @@ export interface LayoutSettings {
   charSize: number;
 }
 
+// 旧版单方案数据结构，仅用于兼容迁移
 export interface ProjectState {
   placedBlocks: PlacedBlock[];
   layout: LayoutSettings;
   name: string;
   savedAt: number;
+}
+
+// 单个排版方案
+export interface Scheme {
+  id: string;
+  name: string;
+  placedBlocks: PlacedBlock[];
+  layout: LayoutSettings;
+  createdAt: number;
+  updatedAt: number;
+}
+
+// 全部方案的存储容器
+export interface SchemeStore {
+  version: number;
+  schemes: Scheme[];
+  currentSchemeId: string;
 }
 
 export interface Stats {
