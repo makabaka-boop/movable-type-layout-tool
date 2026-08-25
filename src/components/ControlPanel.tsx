@@ -9,6 +9,8 @@ interface ControlPanelProps {
   onExportPNG: () => void;
   onExportJSON: () => void;
   onClear: () => void;
+  currentSchemeName?: string;
+  onOpenSchemeManager: () => void;
 }
 
 const ControlPanel: React.FC<ControlPanelProps> = ({
@@ -19,6 +21,8 @@ const ControlPanel: React.FC<ControlPanelProps> = ({
   onExportPNG,
   onExportJSON,
   onClear,
+  currentSchemeName,
+  onOpenSchemeManager,
 }) => {
   const getHeatColor = (value: number): string => {
     if (value === 0) return 'rgba(255,255,255,0.1)';
@@ -28,6 +32,18 @@ const ControlPanel: React.FC<ControlPanelProps> = ({
 
   return (
     <div className="control-panel">
+      <div className="panel-section">
+        <h4>当前方案</h4>
+        <div className="current-scheme-row">
+          <span className="current-scheme-name" title={currentSchemeName}>
+            {currentSchemeName || '未命名方案'}
+          </span>
+          <button className="btn btn-secondary btn-sm" onClick={onOpenSchemeManager}>
+            管理方案
+          </button>
+        </div>
+      </div>
+
       <div className="panel-section">
         <h4>排版设置</h4>
         <div className="control-row">

@@ -25,6 +25,21 @@ export interface LayoutSettings {
   charSize: number;
 }
 
+export interface Scheme {
+  id: string;
+  name: string;
+  placedBlocks: PlacedBlock[];
+  layout: LayoutSettings;
+  updatedAt: number;
+  createdAt: number;
+}
+
+export interface SchemeStore {
+  schemes: Scheme[];
+  currentSchemeId: string | null;
+  lastActiveSchemeId: string | null;
+}
+
 export interface ProjectState {
   placedBlocks: PlacedBlock[];
   layout: LayoutSettings;
