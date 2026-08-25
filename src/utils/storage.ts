@@ -1,6 +1,7 @@
-import { ProjectState, PlacedBlock, LayoutSettings } from '../types';
+import { ProjectState, LayoutProject, ProjectStore, LayoutSettings } from '../types';
 
-const STORAGE_KEY = 'movable-type-project';
+const LEGACY_STORAGE_KEY = 'movable-type-project';
+const STORE_KEY = 'movable-type-projects';
 
 export const defaultLayout: LayoutSettings = {
   vertical: true,
@@ -13,31 +14,97 @@ export const defaultLayout: LayoutSettings = {
   charSize: 24,
 };
 
-export const saveProject = (state: Omit<ProjectState, 'savedAt'>): void => {
-  const fullState: ProjectState = {
-    ...state,
-    savedAt: Date.now(),
+export const generateProjectId = (): string =>
+  `project-${Date.now()}-${Math.random().toString(36).substr(2, 9)}`;
+
+export const createProject = (
+  name: string,
+  placedBlocks: LayoutProject['placedBlocks'] = [],
+  layout: LayoutSettings = defaultLayout
+): LayoutProject => {
+  const now = Date.now();
+  return {
+    id: generateProjectId(),
+    name,
+    placedBlocks,
+    layout: { ...layout },
+    createdAt: now,
+    updatedAt: now,
   };
-  localStorage.setItem(STORAGE_KEY, JSON.stringify(fullState));
 };
 
-export const loadProject = (): ProjectState | null => {
-  const data = localStorage.getItem(STORAGE_KEY);
+// 兼容旧版本单方案数据：迁移为多方案存储结构
+const migrateLegacyProject = (): ProjectStore | null => {
+  const data = localStorage.getItem(LEGACY_STORAGE_KEY);
   if (!data) return null;
   try {
-    return JSON.parse(data);
+    const legacy: ProjectState = JSON.parse(data);
+    const project = createProject(
+      legacy.name || '默认方案',
+      Array.isArray(legacy.placedBlocks) ? legacy.placedBlocks : [],
+      { ...defaultLayout, ...legacy.layout }
+    );
+    if (legacy.savedAt) {
+      project.updatedAt = legacy.savedAt;
+    }
+    return { projects: [project], activeProjectId: project.id };
   } catch {
     return null;
   }
 };
 
-export const exportToJSON = (placedBlocks: PlacedBlock[], layout: LayoutSettings): string => {
+export const loadStore = (): ProjectStore => {
+  const data = localStorage.getItem(STORE_KEY);
+  if (data) {
+    try {
+      const store: ProjectStore = JSON.parse(data);
+      if (
+        Array.isArray(store.projects) &&
+        store.projects.length > 0 &&
+        store.projects.some(p => p.id === store.activeProjectId)
+      ) {
+        return store;
+      }
+    } catch {
+      // 数据损坏时走初始化逻辑
+    }
+  }
+  const migrated = migrateLegacyProject();
+  if (migrated) return migrated;
+  const project = createProject('方案 1');
+  return { projects: [project], activeProjectId: project.id };
+};
+
+export const saveStore = (store: ProjectStore): void => {
+  localStorage.setItem(STORE_KEY, JSON.stringify(store));
+};
+
+export const exportToJSON = (project: LayoutProject): string => {
   const data = {
-    blocks: placedBlocks,
-    layout,
+    name: project.name,
+    blocks: project.placedBlocks,
+    layout: project.layout,
+    updatedAt: project.updatedAt,
     exportedAt: new Date().toISOString(),
   };
   return JSON.stringify(data, null, 2);
+};
+
+// 从导出的 JSON 内容恢复为一个新方案
+export const importFromJSON = (content: string): LayoutProject | null => {
+  try {
+    const data = JSON.parse(content);
+    const blocks = data.blocks ?? data.placedBlocks;
+    if (!Array.isArray(blocks) || !data.layout) return null;
+    const project = createProject(
+      typeof data.name === 'string' && data.name ? `${data.name}（导入）` : '导入方案',
+      blocks,
+      { ...defaultLayout, ...data.layout }
+    );
+    return project;
+  } catch {
+    return null;
+  }
 };
 
 export const downloadJSON = (content: string, filename: string): void => {
