@@ -1,6 +1,8 @@
-import { ProjectState, PlacedBlock, LayoutSettings } from '../types';
+import { Scheme, SchemeStore, ProjectState, PlacedBlock, LayoutSettings } from '../types';
 
-const STORAGE_KEY = 'movable-type-project';
+const SCHEMES_KEY = 'movable-type-schemes';
+const LEGACY_KEY = 'movable-type-project';
+const STORE_VERSION = 2;
 
 export const defaultLayout: LayoutSettings = {
   vertical: true,
@@ -13,28 +15,183 @@ export const defaultLayout: LayoutSettings = {
   charSize: 24,
 };
 
-export const saveProject = (state: Omit<ProjectState, 'savedAt'>): void => {
-  const fullState: ProjectState = {
-    ...state,
-    savedAt: Date.now(),
-  };
-  localStorage.setItem(STORAGE_KEY, JSON.stringify(fullState));
+export const generateId = (): string => {
+  return `scheme-${Date.now()}-${Math.random().toString(36).substr(2, 9)}`;
 };
 
-export const loadProject = (): ProjectState | null => {
-  const data = localStorage.getItem(STORAGE_KEY);
+export const createScheme = (
+  name: string,
+  placedBlocks: PlacedBlock[] = [],
+  layout: LayoutSettings = defaultLayout
+): Scheme => {
+  const now = Date.now();
+  return {
+    id: generateId(),
+    name,
+    placedBlocks: JSON.parse(JSON.stringify(placedBlocks)),
+    layout: { ...defaultLayout, ...layout },
+    createdAt: now,
+    updatedAt: now,
+  };
+};
+
+export const duplicateScheme = (source: Scheme): Scheme => {
+  const now = Date.now();
+  return {
+    id: generateId(),
+    name: `${source.name} 副本`,
+    placedBlocks: JSON.parse(JSON.stringify(source.placedBlocks)),
+    layout: { ...source.layout },
+    createdAt: now,
+    updatedAt: now,
+  };
+};
+
+export const getNextSchemeName = (schemes: Scheme[]): string => {
+  const names = new Set(schemes.map(s => s.name));
+  let index = schemes.length + 1;
+  while (names.has(`方案${index}`)) {
+    index++;
+  }
+  return `方案${index}`;
+};
+
+const normalizeLayout = (layout: Partial<LayoutSettings> | undefined): LayoutSettings => {
+  return { ...defaultLayout, ...(layout || {}) };
+};
+
+const normalizeScheme = (raw: unknown): Scheme | null => {
+  if (!raw || typeof raw !== 'object') return null;
+  const data = raw as Partial<Scheme>;
+  if (!Array.isArray(data.placedBlocks)) return null;
+  const now = Date.now();
+  return {
+    id: typeof data.id === 'string' && data.id ? data.id : generateId(),
+    name: typeof data.name === 'string' && data.name.trim() ? data.name : '未命名方案',
+    placedBlocks: data.placedBlocks as PlacedBlock[],
+    layout: normalizeLayout(data.layout),
+    createdAt: typeof data.createdAt === 'number' ? data.createdAt : now,
+    updatedAt: typeof data.updatedAt === 'number' ? data.updatedAt : now,
+  };
+};
+
+const normalizeStore = (raw: unknown): SchemeStore | null => {
+  if (!raw || typeof raw !== 'object') return null;
+  const data = raw as Partial<SchemeStore>;
+  if (!Array.isArray(data.schemes)) return null;
+  const schemes = data.schemes
+    .map(normalizeScheme)
+    .filter((s): s is Scheme => s !== null);
+  if (schemes.length === 0) return null;
+  const activeSchemeId =
+    typeof data.activeSchemeId === 'string' &&
+    schemes.some(s => s.id === data.activeSchemeId)
+      ? data.activeSchemeId
+      : schemes[0].id;
+  return {
+    version: STORE_VERSION,
+    schemes,
+    activeSchemeId,
+  };
+};
+
+const migrateLegacyStore = (): SchemeStore | null => {
+  const data = localStorage.getItem(LEGACY_KEY);
   if (!data) return null;
   try {
-    return JSON.parse(data);
+    const old = JSON.parse(data) as ProjectState;
+    if (!old || !Array.isArray(old.placedBlocks)) return null;
+    const scheme = createScheme(
+      old.name && old.name !== '当前项目' ? old.name : '默认方案',
+      old.placedBlocks,
+      normalizeLayout(old.layout)
+    );
+    if (typeof old.savedAt === 'number') {
+      scheme.createdAt = old.savedAt;
+      scheme.updatedAt = old.savedAt;
+    }
+    const store: SchemeStore = {
+      version: STORE_VERSION,
+      schemes: [scheme],
+      activeSchemeId: scheme.id,
+    };
+    saveSchemeStore(store);
+    return store;
   } catch {
     return null;
   }
 };
 
-export const exportToJSON = (placedBlocks: PlacedBlock[], layout: LayoutSettings): string => {
+export const loadSchemeStore = (): SchemeStore => {
+  const raw = localStorage.getItem(SCHEMES_KEY);
+  if (raw) {
+    try {
+      const store = normalizeStore(JSON.parse(raw));
+      if (store) return store;
+    } catch {
+      // fall through to legacy migration
+    }
+  }
+
+  const migrated = migrateLegacyStore();
+  if (migrated) return migrated;
+
+  const scheme = createScheme('方案一');
+  const store: SchemeStore = {
+    version: STORE_VERSION,
+    schemes: [scheme],
+    activeSchemeId: scheme.id,
+  };
+  saveSchemeStore(store);
+  return store;
+};
+
+export const saveSchemeStore = (store: Omit<SchemeStore, 'version'>): void => {
+  try {
+    const fullStore: SchemeStore = { version: STORE_VERSION, ...store };
+    localStorage.setItem(SCHEMES_KEY, JSON.stringify(fullStore));
+  } catch {
+    // storage full or unavailable; fail silently to keep editing usable
+  }
+};
+
+export interface ImportedSchemeData {
+  name: string;
+  placedBlocks: PlacedBlock[];
+  layout: LayoutSettings;
+}
+
+export const parseSchemeJSON = (text: string): ImportedSchemeData => {
+  const data = JSON.parse(text);
+  if (data && data.scheme && Array.isArray(data.scheme.placedBlocks)) {
+    return {
+      name: typeof data.scheme.name === 'string' && data.scheme.name.trim()
+        ? data.scheme.name
+        : '导入的方案',
+      placedBlocks: data.scheme.placedBlocks as PlacedBlock[],
+      layout: normalizeLayout(data.scheme.layout),
+    };
+  }
+  if (data && Array.isArray(data.blocks)) {
+    return {
+      name: '导入的方案',
+      placedBlocks: data.blocks as PlacedBlock[],
+      layout: normalizeLayout(data.layout),
+    };
+  }
+  throw new Error('无法识别的方案文件格式');
+};
+
+export const exportSchemeToJSON = (scheme: Scheme): string => {
   const data = {
-    blocks: placedBlocks,
-    layout,
+    app: 'movable-type-layout-tool',
+    format: 'scheme',
+    version: STORE_VERSION,
+    scheme: {
+      name: scheme.name,
+      placedBlocks: scheme.placedBlocks,
+      layout: scheme.layout,
+    },
     exportedAt: new Date().toISOString(),
   };
   return JSON.stringify(data, null, 2);
