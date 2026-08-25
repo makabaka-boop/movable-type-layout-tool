@@ -1,0 +1,11 @@
+node_modules/
+__pycache__/
+*.py[cod]
+dist/
+*.db
+*.sqlite
+*.sqlite3
+*.zip
+.env
+.env.*
+!.env.example
