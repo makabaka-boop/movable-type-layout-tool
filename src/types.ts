@@ -32,6 +32,20 @@ export interface ProjectState {
   savedAt: number;
 }
 
+export interface LayoutProject {
+  id: string;
+  name: string;
+  placedBlocks: PlacedBlock[];
+  layout: LayoutSettings;
+  createdAt: number;
+  updatedAt: number;
+}
+
+export interface ProjectStore {
+  projects: LayoutProject[];
+  activeProjectId: string;
+}
+
 export interface Stats {
   totalChars: number;
   usedChars: number;

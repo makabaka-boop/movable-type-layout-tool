@@ -2,38 +2,51 @@ import React, { useState, useEffect } from 'react';
 import CharTray from './components/CharTray';
 import LayoutArea from './components/LayoutArea';
 import ControlPanel from './components/ControlPanel';
+import ProjectManager from './components/ProjectManager';
 import { charBlocks } from './data/characters';
-import { PlacedBlock, LayoutSettings, CharBlock } from './types';
-import { saveProject, loadProject, defaultLayout, exportToJSON, downloadJSON, downloadSVG, downloadPNG } from './utils/storage';
+import { PlacedBlock, LayoutProject, ProjectStore, CharBlock } from './types';
+import {
+  loadStore,
+  saveStore,
+  createProject,
+  exportToJSON,
+  importFromJSON,
+  downloadJSON,
+  downloadSVG,
+  downloadPNG,
+} from './utils/storage';
 import { calculateStats } from './utils/stats';
 import './App.css';
 
 const App: React.FC = () => {
-  const [placedBlocks, setPlacedBlocks] = useState<PlacedBlock[]>([]);
-  const [layout, setLayout] = useState<LayoutSettings>(defaultLayout);
+  const [store, setStore] = useState<ProjectStore>(() => loadStore());
   const [draggingBlockId, setDraggingBlockId] = useState<string | null>(null);
+  const [showProjectManager, setShowProjectManager] = useState(false);
 
-  useEffect(() => {
-    const saved = loadProject();
-    if (saved) {
-      setPlacedBlocks(saved.placedBlocks);
-      setLayout(saved.layout);
-    }
-  }, []);
+  const activeProject =
+    store.projects.find(p => p.id === store.activeProjectId) ?? store.projects[0];
+  const placedBlocks = activeProject.placedBlocks;
+  const layout = activeProject.layout;
 
+  // 自动保存：任何方案数据变化都立即写入本地存储
   useEffect(() => {
-    saveProject({
-      placedBlocks,
-      layout,
-      name: '当前项目',
-    });
-  }, [placedBlocks, layout]);
+    saveStore(store);
+  }, [store]);
+
+  const updateActiveProject = (updater: (p: LayoutProject) => Partial<LayoutProject>) => {
+    setStore(prev => ({
+      ...prev,
+      projects: prev.projects.map(p =>
+        p.id === prev.activeProjectId ? { ...p, ...updater(p), updatedAt: Date.now() } : p
+      ),
+    }));
+  };
 
   const snapToGrid = (x: number, y: number) => {
     const colWidth = (layout.pageWidth - (layout.columns - 1) * layout.columnGap) / layout.columns;
     let column = 0;
     let currentX = 0;
-    
+
     for (let i = 0; i < layout.columns; i++) {
       currentX = i * (colWidth + layout.columnGap);
       if (x < currentX + colWidth) {
@@ -69,14 +82,14 @@ const App: React.FC = () => {
           column: pos.column,
           isEmpty: true,
         };
-        setPlacedBlocks(prev => [...prev, newBlock]);
+        updateActiveProject(p => ({ placedBlocks: [...p.placedBlocks, newBlock] }));
       } else if (draggingBlockId) {
         const pos = snapToGrid(x, y);
-        setPlacedBlocks(prev => prev.map(b => 
-          b.id === draggingBlockId 
-            ? { ...b, x: pos.x, y: pos.y, column: pos.column }
-            : b
-        ));
+        updateActiveProject(p => ({
+          placedBlocks: p.placedBlocks.map(b =>
+            b.id === draggingBlockId ? { ...b, x: pos.x, y: pos.y, column: pos.column } : b
+          ),
+        }));
         setDraggingBlockId(null);
       }
     } else {
@@ -88,19 +101,84 @@ const App: React.FC = () => {
         y: pos.y,
         column: pos.column,
       };
-      setPlacedBlocks(prev => [...prev, newBlock]);
+      updateActiveProject(p => ({ placedBlocks: [...p.placedBlocks, newBlock] }));
     }
   };
 
   const handleRemoveBlock = (blockId: string) => {
-    setPlacedBlocks(prev => prev.filter(b => b.id !== blockId));
+    updateActiveProject(p => ({ placedBlocks: p.placedBlocks.filter(b => b.id !== blockId) }));
   };
 
   const handleClear = () => {
     if (window.confirm('确定要清空所有字块吗？')) {
-      setPlacedBlocks([]);
+      updateActiveProject(() => ({ placedBlocks: [] }));
     }
   };
+
+  // ---------- 方案管理 ----------
+
+  const handleCreateProject = () => {
+    const project = createProject(`方案 ${store.projects.length + 1}`);
+    setStore(prev => ({ projects: [...prev.projects, project], activeProjectId: project.id }));
+  };
+
+  const handleRenameProject = (id: string, name: string) => {
+    setStore(prev => ({
+      ...prev,
+      projects: prev.projects.map(p =>
+        p.id === id ? { ...p, name, updatedAt: Date.now() } : p
+      ),
+    }));
+  };
+
+  const handleDuplicateProject = (id: string) => {
+    const source = store.projects.find(p => p.id === id);
+    if (!source) return;
+    const copy = createProject(
+      `${source.name} 副本`,
+      source.placedBlocks.map(b => ({ ...b })),
+      source.layout
+    );
+    setStore(prev => ({ projects: [...prev.projects, copy], activeProjectId: copy.id }));
+  };
+
+  const handleDeleteProject = (id: string) => {
+    const target = store.projects.find(p => p.id === id);
+    if (!target) return;
+    if (!window.confirm(`确定要删除方案「${target.name}」吗？此操作不可恢复。`)) return;
+    setStore(prev => {
+      let projects = prev.projects.filter(p => p.id !== id);
+      if (projects.length === 0) {
+        projects = [createProject('方案 1')];
+      }
+      // 删除当前方案时，恢复切换到最近一次编辑的方案
+      const activeProjectId =
+        prev.activeProjectId === id
+          ? [...projects].sort((a, b) => b.updatedAt - a.updatedAt)[0].id
+          : prev.activeProjectId;
+      return { projects, activeProjectId };
+    });
+  };
+
+  const handleSwitchProject = (id: string) => {
+    if (id === store.activeProjectId) return;
+    // 切换前先把当前（含未自动保存间隙的）状态落盘，再切换
+    saveStore(store);
+    setStore(prev => ({ ...prev, activeProjectId: id }));
+    setShowProjectManager(false);
+    setDraggingBlockId(null);
+  };
+
+  const handleImportProject = (content: string) => {
+    const project = importFromJSON(content);
+    if (!project) {
+      window.alert('导入失败：JSON 格式不正确');
+      return;
+    }
+    setStore(prev => ({ projects: [...prev.projects, project], activeProjectId: project.id }));
+  };
+
+  // ---------- 导出 ----------
 
   const stats = calculateStats(placedBlocks, layout, charBlocks.map(b => b.char));
 
@@ -108,37 +186,48 @@ const App: React.FC = () => {
     return document.querySelector('.layout-svg') as SVGSVGElement;
   };
 
+  const exportFileName = (ext: string) =>
+    `活字排版_${activeProject.name}_${new Date().toISOString().slice(0, 10)}.${ext}`;
+
   const handleExportSVG = () => {
     const svg = getSVGElement();
     if (svg) {
-      downloadSVG(svg, `活字排版_${new Date().toISOString().slice(0, 10)}.svg`);
+      downloadSVG(svg, exportFileName('svg'));
     }
   };
 
   const handleExportPNG = () => {
     const svg = getSVGElement();
     if (svg) {
-      downloadPNG(svg, `活字排版_${new Date().toISOString().slice(0, 10)}.png`);
+      downloadPNG(svg, exportFileName('png'));
     }
   };
 
   const handleExportJSON = () => {
-    const content = exportToJSON(placedBlocks, layout);
-    downloadJSON(content, `活字排版_${new Date().toISOString().slice(0, 10)}.json`);
+    const content = exportToJSON(activeProject);
+    downloadJSON(content, exportFileName('json'));
   };
 
   return (
     <div className="app">
       <header className="app-header">
-        <h1>木活字拣字与版心拼排练习工具</h1>
-        <p className="subtitle">拖拽字块到版心区域 | 拖拽已放置字块可移动 | 双击字块可移除</p>
+        <div className="header-row">
+          <div className="header-title">
+            <h1>木活字拣字与版心拼排练习工具</h1>
+            <p className="subtitle">拖拽字块到版心区域 | 拖拽已放置字块可移动 | 双击字块可移除</p>
+          </div>
+          <button className="project-entry" onClick={() => setShowProjectManager(true)}>
+            <span className="project-entry-label">当前方案</span>
+            <span className="project-entry-name">{activeProject.name}</span>
+          </button>
+        </div>
       </header>
 
       <div className="main-content">
         <aside className="left-panel">
           <CharTray
             blocks={charBlocks}
-            onDragStart={() => setIsNewBlock(true)}
+            onDragStart={() => {}}
           />
         </aside>
 
@@ -157,7 +246,7 @@ const App: React.FC = () => {
         <aside className="right-panel">
           <ControlPanel
             layout={layout}
-            onLayoutChange={setLayout}
+            onLayoutChange={(newLayout) => updateActiveProject(() => ({ layout: newLayout }))}
             stats={stats}
             onExportSVG={handleExportSVG}
             onExportPNG={handleExportPNG}
@@ -166,6 +255,20 @@ const App: React.FC = () => {
           />
         </aside>
       </div>
+
+      {showProjectManager && (
+        <ProjectManager
+          projects={store.projects}
+          activeProjectId={store.activeProjectId}
+          onClose={() => setShowProjectManager(false)}
+          onCreate={handleCreateProject}
+          onRename={handleRenameProject}
+          onDuplicate={handleDuplicateProject}
+          onDelete={handleDeleteProject}
+          onSwitch={handleSwitchProject}
+          onImport={handleImportProject}
+        />
+      )}
     </div>
   );
 };

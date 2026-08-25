@@ -113,7 +113,6 @@ const LayoutArea: React.FC<LayoutAreaProps> = ({
                 style={{ overflow: 'visible' }}
               >
                 <div
-                  xmlns="http://www.w3.org/1999/xhtml"
                   className="placed-block-wrapper"
                   draggable
                   onDragStart={(e) => {
