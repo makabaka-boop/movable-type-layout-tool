@@ -1,4 +1,4 @@
-import React from 'react';
+import React, { useState } from 'react';
 import { LayoutSettings, Stats } from '../types';
 
 interface ControlPanelProps {
@@ -9,6 +9,13 @@ interface ControlPanelProps {
   onExportPNG: () => void;
   onExportJSON: () => void;
   onClear: () => void;
+  schemeName: string;
+  schemeCount: number;
+  isDirty: boolean;
+  blockCount: number;
+  onRenameScheme: (name: string) => void;
+  onNewScheme: () => void;
+  onOpenManager: () => void;
 }
 
 const ControlPanel: React.FC<ControlPanelProps> = ({
@@ -19,15 +26,72 @@ const ControlPanel: React.FC<ControlPanelProps> = ({
   onExportPNG,
   onExportJSON,
   onClear,
+  schemeName,
+  schemeCount,
+  isDirty,
+  blockCount,
+  onRenameScheme,
+  onNewScheme,
+  onOpenManager,
 }) => {
+  const [renaming, setRenaming] = useState(false);
+  const [nameDraft, setNameDraft] = useState(schemeName);
+
   const getHeatColor = (value: number): string => {
     if (value === 0) return 'rgba(255,255,255,0.1)';
     const intensity = Math.min(value / 3, 1);
     return `rgba(255, ${Math.floor(150 * (1 - intensity))}, 0, ${0.3 + intensity * 0.4})`;
   };
 
+  const startRename = () => {
+    setNameDraft(schemeName);
+    setRenaming(true);
+  };
+
+  const confirmRename = () => {
+    const trimmed = nameDraft.trim();
+    if (trimmed) {
+      onRenameScheme(trimmed);
+    }
+    setRenaming(false);
+  };
+
   return (
     <div className="control-panel">
+      <div className="panel-section">
+        <h4>作品方案</h4>
+        {renaming ? (
+          <div className="scheme-rename-row">
+            <input
+              className="scheme-rename-input"
+              type="text"
+              value={nameDraft}
+              autoFocus
+              maxLength={30}
+              onChange={(e) => setNameDraft(e.target.value)}
+              onBlur={confirmRename}
+              onKeyDown={(e) => {
+                if (e.key === 'Enter') confirmRename();
+                if (e.key === 'Escape') setRenaming(false);
+              }}
+            />
+          </div>
+        ) : (
+          <div className="current-scheme-row" onClick={startRename} title="点击重命名当前方案">
+            <span className="current-scheme-name">{schemeName}</span>
+            {isDirty && <span className="dirty-dot" title="有未保存的修改">●</span>}
+            <span className="scheme-rename-hint">重命名</span>
+          </div>
+        )}
+        <div className="scheme-meta-row">
+          {blockCount} 个字块 · 共 {schemeCount} 个方案
+        </div>
+        <div className="button-group">
+          <button className="btn btn-secondary" onClick={onNewScheme}>+ 新建方案</button>
+          <button className="btn btn-primary" onClick={onOpenManager}>方案管理</button>
+        </div>
+      </div>
+
       <div className="panel-section">
         <h4>排版设置</h4>
         <div className="control-row">
